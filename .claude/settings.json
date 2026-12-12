@@ -1,0 +1,49 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.venv/Scripts/python.exe -m orchestrator:*)",
+      "Bash(python \"C:/Users/Ganesh/.claude/plugins/cache/claude-video/watch/0.3.2/skills/watch/scripts/watch.py\":*)",
+      "Bash(curl -sSL -o projects/:*)",
+      "Bash(curl -sS -X PUT --upload-file projects/:*)",
+      "Read(//d/AI_WORKSPACE/Skills/**)",
+      "Read(//c/Users/Ganesh/.claude/plugins/cache/claude-video/**)",
+      "Edit(projects/**)",
+      "WebSearch",
+      "WebFetch",
+      "Skill(skillscholar-video)",
+      "Skill(skillscholar-producer)",
+      "mcp__claude_ai_Elevenlabs_MCP__account_get_usage",
+      "mcp__claude_ai_Elevenlabs_MCP__creative_list_voices",
+      "mcp__claude_ai_Elevenlabs_MCP__creative_create_flow",
+      "mcp__claude_ai_Elevenlabs_MCP__creative_generate_speech",
+      "mcp__claude_ai_Elevenlabs_MCP__creative_get_flow_run_status",
+      "mcp__magic-hour__ping",
+      "mcp__magic-hour__get_account_info",
+      "mcp__magic-hour__get_workflow_guide",
+      "mcp__magic-hour__estimate_image",
+      "mcp__magic-hour__estimate_video",
+      "mcp__magic-hour__generate_image",
+      "mcp__magic-hour__wait_for_image_project",
+      "mcp__magic-hour__get_upload_urls",
+      "mcp__magic-hour__create_video_from_image",
+      "mcp__magic-hour__wait_for_video_project"
+    ],
+    "deny": [
+      "Edit(orchestrator/**)",
+      "Edit(config/**)",
+      "Edit(.claude/**)",
+      "Read(credentials/**)",
+      "Edit(credentials/**)",
+      "Read(.env)",
+      "Edit(produce.ps1)",
+      "Edit(produce.cmd)",
+      "mcp__magic-hour__checkout_create",
+      "mcp__magic-hour__create_credit_checkout",
+      "mcp__magic-hour__delete_video_project",
+      "mcp__magic-hour__delete_image_project",
+      "mcp__magic-hour__delete_audio_project",
+      "mcp__claude_ai_Higgsfield_MCP",
+      "mcp__claude_ai_Facebook_MCP"
+    ]
+  }
+}

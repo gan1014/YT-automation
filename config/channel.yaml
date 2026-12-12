@@ -1,0 +1,58 @@
+# SkillScholar production defaults. Edit freely; every stage reads this file.
+channel:
+  name: SkillScholar
+  handle: "@SkillScholar"
+  cta: "Subscribe for more skills"
+  cta_url_text: auto            # auto = handle of the authorised upload channel (read from the YouTube API)
+  niche: >-
+    Practical, evidence-based skills for students and early-career professionals:
+    learning techniques, productivity, career skills, communication, personal finance
+    basics, and beginner-friendly tech/AI skills.
+  audience: "Students and early-career learners, global English-speaking audience"
+  avoid_topics: [medical advice, legal advice, investment picks, politics, religion]
+
+video:
+  width: 1920
+  height: 1080
+  fps: 30
+  target_seconds: 180          # ~3 minutes
+  min_seconds: 150
+  max_seconds: 215
+  words_per_second: 2.1        # skillscholar-video §1.2
+  language: en
+
+voice:
+  provider: elevenlabs_mcp
+  voice_id: Rc3j8GOnxxctmITD7VzY   # "Mentor - Warm eLearning Narrator" (verified 2026-12-11)
+  fallback_voice_id: hpp4J3VqNfWAUOO0d1Us  # "Bella - Professional, Bright, Warm" (premade)
+  model_id: eleven_multilingual_v2
+  generations_count: 1          # never more: credits are 1 per character
+
+magic_hour:                     # primary visual generator (Magic Hour MCP). Higgsfield is not used.
+  max_credits_per_video: 200    # hard cap enforced by `visuals --ingest`; never buy credits
+  reserve_credits: 40           # always leave this much in the account
+  image_model: flux-schnell     # free-tier model, 5 credits/image
+  image_resolution: 1k
+  video_model: default          # image-to-video only when estimate_video fits the budget
+  video_resolution: 720p
+  video_seconds: 5
+
+audio:
+  target_lufs: -14
+  true_peak_db: -1.5
+  music_gain_db: -22            # bed under VO, before ducking
+  sfx_gain_db: -20
+
+youtube:
+  privacy_status: private       # HARD-CODED in code as well; this value is never read for upload
+  expected_channel_id: UCpJaKfSG_h81oBsuRxFvB5g   # Hangova_Arena: upload refused for any other channel
+  expected_channel_title: Hangova_Arena
+  category_id: "27"             # Education
+  default_language: en
+  made_for_kids: false
+  contains_synthetic_media: true
+  upload_captions: true
+
+retries:
+  render: 3
+  network: 4

@@ -1,0 +1,48 @@
+.env
+credentials/
+youtube_token.json
+token.json
+__pycache__/
+*.pyc
+
+.venv/
+renderer/node_modules/
+projects/*/
+!projects/_template/
+logs/
+**/.hyperframes/
+
+
+# Secrets and authentication
+.env.*
+!.env.example
+*client_secret*.json
+*credentials*.json
+*token*.json
+secrets/
+
+# Build and generated files
+dist/
+build/
+*.mp4
+*.mp3
+*.wav
+*.log
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Node
+node_modules/
+renderer/node_modules/
+
+# Generated projects and logs
+projects/*/
+!projects/_template/
+logs/
+
+# Hyperframes
+**/.hyperframes/

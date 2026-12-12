@@ -1,0 +1,570 @@
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py
+recorded original sha256: ece5168b12e4bfaba51989627857b3a2eec9123c24d753b9c242ba90511a1078
+current sha256:           948d97566a7e1873e723f507def397bb4a3ac623bbec8d6162ebe8c8f75ca129  (CHANGED - apply would be refused)
+existing backups: none (never overwritten)
+edit: new helpers after scene_labels() | starts at line 177 | enclosing: scene_labels
+edit: validate_storyboard(): load research numbers | starts at line 188 | enclosing: validate_storyboard
+edit: validate_storyboard(): per-scene number check | starts at line 201 | enclosing: validate_storyboard
+--- validate.py (current)
++++ validate.py (patched)
+@@ -178,4 +178,49 @@
+ 
+ 
++# ---------------------------------------------------------------- on-screen numbers (must be researched)
++_NUMTOK = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
++_SMALL = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
++          "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
++
++
++def _digits(text: str) -> set[str]:
++    """Digit sequences in text, normalised: 1,000 -> 1000; 3.50 -> 3.5; 25% -> 25."""
++    out = set()
++    for tok in _NUMTOK.findall(str(text)):
++        tok = tok.replace(",", "")
++        if "." in tok:
++            tok = tok.rstrip("0").rstrip(".")
++        out.add(tok)
++    return out
++
++
++def _backing(text: str) -> set[str]:
++    """Numbers a text supports: its digit sequences plus zero-twenty written as words."""
++    ws = set(words(str(text)))
++    return _digits(text) | {str(i) for i, w in enumerate(_SMALL) if w in ws}
++
++
++def screen_texts(s: dict) -> list[str]:
++    """Every string a scene draws, including UI mock data and counters (scene_labels covers the rest)."""
++    prm, t = s.get("params", {}), s.get("type")
++    out = list(scene_labels(s))
++    if t == "glass_ui":
++        out.append(prm.get("window_title", ""))
++        out += [f"{c.get('k', '')} {c.get('v', '')}" for c in prm.get("cards", []) if isinstance(c, dict)]
++        out += [f"{r.get('label', '')} {int(float(r.get('value', 50)))}%" for r in prm.get("rows", [])
++                if isinstance(r, dict)]
++        ph = prm.get("phone") or {}
++        out += [str(ph.get(k, "")) for k in ("title", "big", "caption")]
++    if t == "stat_reveal":
++        dec = int(prm.get("decimals", 0))
++        out.append(f"{prm.get('prefix', '')}{float(prm.get('value', 0)):.{dec}f}{prm.get('suffix', '')}")
++        out += [prm.get("caption", ""), prm.get("source", "")]
++    if t == "title_reveal":
++        out += [prm.get("bold", ""), prm.get("light", ""), prm.get("subtitle", "")]
++    if t == "end_card":
++        out += [prm.get("cta", ""), prm.get("next", "")]
++    return [str(x) for x in out if str(x).strip()]
++
++
+ def validate_storyboard(p: Path, script: Path) -> tuple[list[str], list[str]]:
+     e, w = [], []
+@@ -187,4 +232,9 @@
+         e.append("storyboard: scene ids must match script scenes exactly and in order")
+     dark_run, has_three = 0, False
++    rp = p.parent.parent / "research" / "research.json"
++    research_nums = set()
++    if rp.exists():
++        for c in read_json(rp).get("claims", []):
++            research_nums |= _backing(c.get("claim", ""))
+     for i, s in enumerate(scenes):
+         sid, typ, bg = s.get("id"), s.get("type"), s.get("bg")
+@@ -200,4 +250,9 @@
+             e.append(f"storyboard: {sid} transition '{s.get('transition_out')}' not in allowed list")
+         vo = sc.get(sid, {}).get("vo", "")
++        vo_nums = _backing(vo)
++        for text in screen_texts(s):
++            for n in sorted(_digits(text) - research_nums - vo_nums):
++                e.append(f"storyboard: {sid} shows the number {n} ('{text}') but no research claim or spoken line in"
++                         " this scene supports it")
+         for text in scene_labels(s):
+             limit = 9 if typ == "concept_card" and text == prm.get("heading") else 6
+
+ABORTED before modifying anything: D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py changed since this patch was prepared; refusing to apply
+[PASS] refuses --apply when the original hash changed - rc=1
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py
+recorded original sha256: 3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c
+current sha256:           3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c  (MATCH)
+existing backups: none (never overwritten)
+edit: new layout_check() after review_snapshots() | starts at line 50 | enclosing: review_snapshots
+--- render.py (current)
++++ render.py (patched)
+@@ -51,4 +51,30 @@
+ 
+ 
++TEXT_CLIP_CODES = {"canvas_overflow", "text_box_overflow", "container_overflow", "escaped_container"}
++
++
++def layout_check(m: Manifest) -> dict:
++    """Hyperframes layout inspection at three points in every scene. Visible text outside the canvas or its
++    box is a clipping defect; decorative shapes and cover-cropped media (no text) are ignored."""
++    tl = read_json(m.dir / "audio" / "timeline.json")
++    times = set()
++    for s in tl["scenes"]:
++        for t in (s["start"] + 1.5, s["start"] + s["duration"] * 0.55, s["start"] + s["duration"] - 0.4):
++            times.add(round(min(max(t, 0.1), tl["total"] - 0.1), 2))
++    at = ",".join(f"{t:.2f}" for t in sorted(times))
++    p = run([str(HF_BIN), "check", ".", "--json", "--at", at, "--no-contrast", "--no-craft"],
++            cwd=m.dir / "hf", check=False, timeout=1800)
++    try:
++        js = json.loads(p.stdout[p.stdout.index("{"):p.stdout.rindex("}") + 1])
++    except ValueError:
++        raise PipelineError(f"hyperframes check produced no JSON ({p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
++    clipped = [{"time": f.get("time"), "code": f.get("code"), "text": f.get("text"), "rect": f.get("rect")}
++               for f in js.get("layout", {}).get("findings", [])
++               if f.get("code") in TEXT_CLIP_CODES and str(f.get("text") or "").strip()]
++    rep = {"samples": len(times), "clipped_text": clipped}
++    (m.dir / "reports" / "layout_check.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
++    return rep
++
++
+ def render(m: Manifest, quality: str = "delivery") -> Path:
+     cfg = load_config()
+
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py
+recorded original sha256: 7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1
+current sha256:           7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1  (MATCH)
+existing backups: none (never overwritten)
+edit: _compose(): fail on clipped text | starts at line 209 | enclosing: _compose
+--- __main__.py (current)
++++ __main__.py (patched)
+@@ -207,7 +207,12 @@
+ def _compose(m):
+     from .composer import compose
+-    from .render import lint
++    from .render import layout_check, lint
+     compose(m)
+-    return lint(m)
++    js = lint(m)
++    lay = layout_check(m)
++    if lay["clipped_text"]:
++        raise PipelineError("text leaves the frame or its box (see reports/layout_check.json):\n  " + "\n  ".join(
++            f"{c['time']}s {c['code']}: '{c['text']}'" for c in lay["clipped_text"][:15]))
++    return js
+ 
+ 
+
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py
+recorded original sha256: e8d4a78b76f2ea7e5ffbfa98958adf34c496d39945ce8e01235df2d99267c925
+current sha256:           e8d4a78b76f2ea7e5ffbfa98958adf34c496d39945ce8e01235df2d99267c925  (MATCH)
+existing backups: none (never overwritten)
+edit: imports | starts at line 10 | enclosing: (module level)
+edit: run_qc(): new check no_clipped_text | starts at line 119 | enclosing: run_qc
+--- qc.py (current)
++++ qc.py (patched)
+@@ -8,5 +8,7 @@
+ from PIL import Image
+ 
+-from .core import Manifest, load_config, now_iso, read_json, run, sha256, video_cfg, write_json, ffprobe_json
++from .core import (Manifest, PipelineError, load_config, now_iso, read_json, run, sha256, video_cfg, write_json,
++                   ffprobe_json)
++from .render import layout_check
+ from .validate import validate_metadata, validate_research, validate_script, validate_storyboard
+ 
+@@ -117,4 +119,13 @@
+         _ck(checks, "thumbnail_1280x720_under_2mb", False, "missing")
+ 
++    # --- text clipping: layout inspection of the composition that was rendered
++    try:
++        lay = layout_check(m)
++        bad = lay["clipped_text"]
++        _ck(checks, "no_clipped_text", not bad,
++            "; ".join(f"{c['time']}s '{c['text']}'" for c in bad[:8]) or f"{lay['samples']} samples")
++    except PipelineError as ex:
++        _ck(checks, "no_clipped_text", False, f"layout check failed: {str(ex)[:300]}")
++
+     # --- frames for visual review
+     fdir = d / "reports" / "qc_frames"
+
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py.bak-20261211-171811
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py.bak-20261211-171811
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py.bak-20261211-171811
+FAILED: simulated post-write failure
+restored all targets from backups (hash-verified)
+[PASS] forced failure after writing restores ALL targets - rc=1
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\produce.ps1
+recorded original sha256: 6012b245f50d1afa50de8c84ea95201e899ac66c66f3e1529e02986c91d4aab3
+current sha256:           6012b245f50d1afa50de8c84ea95201e899ac66c66f3e1529e02986c91d4aab3  (MATCH)
+existing backups: none (never overwritten)
+edit: header comment (exit codes) | starts at line 8 | enclosing: (module level)
+edit: attempt loop: after the blocked.md check | starts at line 66 | enclosing: if (Test-Path (Join-Path $Root "projects\$Slug\reports\blocked.md"))
+--- produce.ps1 (current)
++++ produce.ps1 (patched)
+@@ -7,4 +7,5 @@
+ 
+   Exit code 0 only when YouTube confirms the upload is PRIVATE.
++  Exit code 5: Claude usage limit reached; completed stages are kept, resume later with -Resume <slug>.
+ #>
+ param(
+@@ -66,4 +67,12 @@
+     exit 4
+   }
++  # A Claude usage limit cannot clear by retrying now: stop instead of burning the remaining attempts.
++  $limit = Get-Content -LiteralPath $log -Tail 15 -ErrorAction SilentlyContinue |
++    Select-String -Pattern "you.ve hit your [a-z0-9 -]*limit|usage limit reached" | Select-Object -First 1
++  if ($limit) {
++    Say "PAUSED: Claude usage limit reached ($($limit.Line.Trim())). Completed stages are saved; nothing was published."
++    Say "Resume after the reset with: produce.cmd -Resume $Slug"
++    exit 5
++  }
+   Say "not finished yet; resuming"
+ }
+
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\produce.ps1.bak-20261211-171813
+APPLIED and validated.
+Rollback (PowerShell), then confirm each hash equals the recorded original:
+  Copy-Item -LiteralPath "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\produce.ps1.bak-20261211-171813" -Destination "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\produce.ps1" -Force; (Get-FileHash "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\produce.ps1").Hash
+[PASS] patch_01 --apply on fixture copies - rc=0, 1 verified backup(s)
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\produce.ps1
+recorded original sha256: 6012b245f50d1afa50de8c84ea95201e899ac66c66f3e1529e02986c91d4aab3
+current sha256:           1f4895efd8afaf8ec86fe2c85876685d60faa89d0773420d990eaace610700f9  (CHANGED - apply would be refused)
+existing backups: produce.ps1.bak-20261211-171813 (never overwritten)
+edit: header comment (exit codes) | starts at line 8 | enclosing: (module level)
+ABORTED before modifying anything: produce.ps1: original text for attempt loop: after the blocked.md check not found exactly once (already applied, or the file changed)
+[PASS] patch_01 second --apply refused (already patched) 
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py
+recorded original sha256: ece5168b12e4bfaba51989627857b3a2eec9123c24d753b9c242ba90511a1078
+current sha256:           ece5168b12e4bfaba51989627857b3a2eec9123c24d753b9c242ba90511a1078  (MATCH)
+existing backups: none (never overwritten)
+edit: new helpers after scene_labels() | starts at line 177 | enclosing: scene_labels
+edit: validate_storyboard(): load research numbers | starts at line 188 | enclosing: validate_storyboard
+edit: validate_storyboard(): per-scene number check | starts at line 201 | enclosing: validate_storyboard
+--- validate.py (current)
++++ validate.py (patched)
+@@ -178,4 +178,49 @@
+ 
+ 
++# ---------------------------------------------------------------- on-screen numbers (must be researched)
++_NUMTOK = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
++_SMALL = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
++          "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
++
++
++def _digits(text: str) -> set[str]:
++    """Digit sequences in text, normalised: 1,000 -> 1000; 3.50 -> 3.5; 25% -> 25."""
++    out = set()
++    for tok in _NUMTOK.findall(str(text)):
++        tok = tok.replace(",", "")
++        if "." in tok:
++            tok = tok.rstrip("0").rstrip(".")
++        out.add(tok)
++    return out
++
++
++def _backing(text: str) -> set[str]:
++    """Numbers a text supports: its digit sequences plus zero-twenty written as words."""
++    ws = set(words(str(text)))
++    return _digits(text) | {str(i) for i, w in enumerate(_SMALL) if w in ws}
++
++
++def screen_texts(s: dict) -> list[str]:
++    """Every string a scene draws, including UI mock data and counters (scene_labels covers the rest)."""
++    prm, t = s.get("params", {}), s.get("type")
++    out = list(scene_labels(s))
++    if t == "glass_ui":
++        out.append(prm.get("window_title", ""))
++        out += [f"{c.get('k', '')} {c.get('v', '')}" for c in prm.get("cards", []) if isinstance(c, dict)]
++        out += [f"{r.get('label', '')} {int(float(r.get('value', 50)))}%" for r in prm.get("rows", [])
++                if isinstance(r, dict)]
++        ph = prm.get("phone") or {}
++        out += [str(ph.get(k, "")) for k in ("title", "big", "caption")]
++    if t == "stat_reveal":
++        dec = int(prm.get("decimals", 0))
++        out.append(f"{prm.get('prefix', '')}{float(prm.get('value', 0)):.{dec}f}{prm.get('suffix', '')}")
++        out += [prm.get("caption", ""), prm.get("source", "")]
++    if t == "title_reveal":
++        out += [prm.get("bold", ""), prm.get("light", ""), prm.get("subtitle", "")]
++    if t == "end_card":
++        out += [prm.get("cta", ""), prm.get("next", "")]
++    return [str(x) for x in out if str(x).strip()]
++
++
+ def validate_storyboard(p: Path, script: Path) -> tuple[list[str], list[str]]:
+     e, w = [], []
+@@ -187,4 +232,9 @@
+         e.append("storyboard: scene ids must match script scenes exactly and in order")
+     dark_run, has_three = 0, False
++    rp = p.parent.parent / "research" / "research.json"
++    research_nums = set()
++    if rp.exists():
++        for c in read_json(rp).get("claims", []):
++            research_nums |= _backing(c.get("claim", ""))
+     for i, s in enumerate(scenes):
+         sid, typ, bg = s.get("id"), s.get("type"), s.get("bg")
+@@ -200,4 +250,9 @@
+             e.append(f"storyboard: {sid} transition '{s.get('transition_out')}' not in allowed list")
+         vo = sc.get(sid, {}).get("vo", "")
++        vo_nums = _backing(vo)
++        for text in screen_texts(s):
++            for n in sorted(_digits(text) - research_nums - vo_nums):
++                e.append(f"storyboard: {sid} shows the number {n} ('{text}') but no research claim or spoken line in"
++                         " this scene supports it")
+         for text in scene_labels(s):
+             limit = 9 if typ == "concept_card" and text == prm.get("heading") else 6
+
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py.bak-20261211-171814
+APPLIED and validated.
+Rollback (PowerShell), then confirm each hash equals the recorded original:
+  Copy-Item -LiteralPath "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py.bak-20261211-171814" -Destination "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py" -Force; (Get-FileHash "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py").Hash
+[PASS] patch_02 --apply on fixture copies - rc=0, 1 verified backup(s)
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py
+recorded original sha256: ece5168b12e4bfaba51989627857b3a2eec9123c24d753b9c242ba90511a1078
+current sha256:           8b66ce4db1b03b3ef79736b110fc9816d477e0a482350a2921629fa7f6c07ba5  (CHANGED - apply would be refused)
+existing backups: validate.py.bak-20261211-171814 (never overwritten)
+edit: new helpers after scene_labels() | starts at line 177 | enclosing: scene_labels
+edit: validate_storyboard(): load research numbers | starts at line 233 | enclosing: validate_storyboard
+edit: validate_storyboard(): per-scene number check | starts at line 251 | enclosing: validate_storyboard
+--- validate.py (current)
++++ validate.py (patched)
+@@ -223,4 +223,49 @@
+ 
+ 
++# ---------------------------------------------------------------- on-screen numbers (must be researched)
++_NUMTOK = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
++_SMALL = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
++          "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
++
++
++def _digits(text: str) -> set[str]:
++    """Digit sequences in text, normalised: 1,000 -> 1000; 3.50 -> 3.5; 25% -> 25."""
++    out = set()
++    for tok in _NUMTOK.findall(str(text)):
++        tok = tok.replace(",", "")
++        if "." in tok:
++            tok = tok.rstrip("0").rstrip(".")
++        out.add(tok)
++    return out
++
++
++def _backing(text: str) -> set[str]:
++    """Numbers a text supports: its digit sequences plus zero-twenty written as words."""
++    ws = set(words(str(text)))
++    return _digits(text) | {str(i) for i, w in enumerate(_SMALL) if w in ws}
++
++
++def screen_texts(s: dict) -> list[str]:
++    """Every string a scene draws, including UI mock data and counters (scene_labels covers the rest)."""
++    prm, t = s.get("params", {}), s.get("type")
++    out = list(scene_labels(s))
++    if t == "glass_ui":
++        out.append(prm.get("window_title", ""))
++        out += [f"{c.get('k', '')} {c.get('v', '')}" for c in prm.get("cards", []) if isinstance(c, dict)]
++        out += [f"{r.get('label', '')} {int(float(r.get('value', 50)))}%" for r in prm.get("rows", [])
++                if isinstance(r, dict)]
++        ph = prm.get("phone") or {}
++        out += [str(ph.get(k, "")) for k in ("title", "big", "caption")]
++    if t == "stat_reveal":
++        dec = int(prm.get("decimals", 0))
++        out.append(f"{prm.get('prefix', '')}{float(prm.get('value', 0)):.{dec}f}{prm.get('suffix', '')}")
++        out += [prm.get("caption", ""), prm.get("source", "")]
++    if t == "title_reveal":
++        out += [prm.get("bold", ""), prm.get("light", ""), prm.get("subtitle", "")]
++    if t == "end_card":
++        out += [prm.get("cta", ""), prm.get("next", "")]
++    return [str(x) for x in out if str(x).strip()]
++
++
+ def validate_storyboard(p: Path, script: Path) -> tuple[list[str], list[str]]:
+     e, w = [], []
+@@ -232,4 +277,9 @@
+         e.append("storyboard: scene ids must match script scenes exactly and in order")
+     dark_run, has_three = 0, False
++    rp = p.parent.parent / "research" / "research.json"
++    research_nums = set()
++    if rp.exists():
++        for c in read_json(rp).get("claims", []):
++            research_nums |= _backing(c.get("claim", ""))
+     rp = p.parent.parent / "research" / "research.json"
+     research_nums = set()
+@@ -250,4 +300,9 @@
+             e.append(f"storyboard: {sid} transition '{s.get('transition_out')}' not in allowed list")
+         vo = sc.get(sid, {}).get("vo", "")
++        vo_nums = _backing(vo)
++        for text in screen_texts(s):
++            for n in sorted(_digits(text) - research_nums - vo_nums):
++                e.append(f"storyboard: {sid} shows the number {n} ('{text}') but no research claim or spoken line in"
++                         " this scene supports it")
+         vo_nums = _backing(vo)
+         for text in screen_texts(s):
+
+ABORTED before modifying anything: D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\validate.py changed since this patch was prepared; refusing to apply
+[PASS] patch_02 second --apply refused (already patched) 
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py
+recorded original sha256: 3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c
+current sha256:           3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c  (MATCH)
+existing backups: none (never overwritten)
+edit: new layout_check() after review_snapshots() | starts at line 50 | enclosing: review_snapshots
+--- render.py (current)
++++ render.py (patched)
+@@ -51,4 +51,30 @@
+ 
+ 
++TEXT_CLIP_CODES = {"canvas_overflow", "text_box_overflow", "container_overflow", "escaped_container"}
++
++
++def layout_check(m: Manifest) -> dict:
++    """Hyperframes layout inspection at three points in every scene. Visible text outside the canvas or its
++    box is a clipping defect; decorative shapes and cover-cropped media (no text) are ignored."""
++    tl = read_json(m.dir / "audio" / "timeline.json")
++    times = set()
++    for s in tl["scenes"]:
++        for t in (s["start"] + 1.5, s["start"] + s["duration"] * 0.55, s["start"] + s["duration"] - 0.4):
++            times.add(round(min(max(t, 0.1), tl["total"] - 0.1), 2))
++    at = ",".join(f"{t:.2f}" for t in sorted(times))
++    p = run([str(HF_BIN), "check", ".", "--json", "--at", at, "--no-contrast", "--no-craft"],
++            cwd=m.dir / "hf", check=False, timeout=1800)
++    try:
++        js = json.loads(p.stdout[p.stdout.index("{"):p.stdout.rindex("}") + 1])
++    except ValueError:
++        raise PipelineError(f"hyperframes check produced no JSON ({p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
++    clipped = [{"time": f.get("time"), "code": f.get("code"), "text": f.get("text"), "rect": f.get("rect")}
++               for f in js.get("layout", {}).get("findings", [])
++               if f.get("code") in TEXT_CLIP_CODES and str(f.get("text") or "").strip()]
++    rep = {"samples": len(times), "clipped_text": clipped}
++    (m.dir / "reports" / "layout_check.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
++    return rep
++
++
+ def render(m: Manifest, quality: str = "delivery") -> Path:
+     cfg = load_config()
+
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py
+recorded original sha256: 7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1
+current sha256:           7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1  (MATCH)
+existing backups: none (never overwritten)
+edit: _compose(): fail on clipped text | starts at line 209 | enclosing: _compose
+--- __main__.py (current)
++++ __main__.py (patched)
+@@ -207,7 +207,12 @@
+ def _compose(m):
+     from .composer import compose
+-    from .render import lint
++    from .render import layout_check, lint
+     compose(m)
+-    return lint(m)
++    js = lint(m)
++    lay = layout_check(m)
++    if lay["clipped_text"]:
++        raise PipelineError("text leaves the frame or its box (see reports/layout_check.json):\n  " + "\n  ".join(
++            f"{c['time']}s {c['code']}: '{c['text']}'" for c in lay["clipped_text"][:15]))
++    return js
+ 
+ 
+
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py
+recorded original sha256: e8d4a78b76f2ea7e5ffbfa98958adf34c496d39945ce8e01235df2d99267c925
+current sha256:           e8d4a78b76f2ea7e5ffbfa98958adf34c496d39945ce8e01235df2d99267c925  (MATCH)
+existing backups: none (never overwritten)
+edit: imports | starts at line 10 | enclosing: (module level)
+edit: run_qc(): new check no_clipped_text | starts at line 119 | enclosing: run_qc
+--- qc.py (current)
++++ qc.py (patched)
+@@ -8,5 +8,7 @@
+ from PIL import Image
+ 
+-from .core import Manifest, load_config, now_iso, read_json, run, sha256, video_cfg, write_json, ffprobe_json
++from .core import (Manifest, PipelineError, load_config, now_iso, read_json, run, sha256, video_cfg, write_json,
++                   ffprobe_json)
++from .render import layout_check
+ from .validate import validate_metadata, validate_research, validate_script, validate_storyboard
+ 
+@@ -117,4 +119,13 @@
+         _ck(checks, "thumbnail_1280x720_under_2mb", False, "missing")
+ 
++    # --- text clipping: layout inspection of the composition that was rendered
++    try:
++        lay = layout_check(m)
++        bad = lay["clipped_text"]
++        _ck(checks, "no_clipped_text", not bad,
++            "; ".join(f"{c['time']}s '{c['text']}'" for c in bad[:8]) or f"{lay['samples']} samples")
++    except PipelineError as ex:
++        _ck(checks, "no_clipped_text", False, f"layout check failed: {str(ex)[:300]}")
++
+     # --- frames for visual review
+     fdir = d / "reports" / "qc_frames"
+
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py.bak-20261211-171815
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py.bak-20261211-171815
+backup verified (sha256 match): D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py.bak-20261211-171815
+APPLIED and validated.
+Rollback (PowerShell), then confirm each hash equals the recorded original:
+  Copy-Item -LiteralPath "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py.bak-20261211-171815" -Destination "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py" -Force; (Get-FileHash "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py").Hash
+  Copy-Item -LiteralPath "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py.bak-20261211-171815" -Destination "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py" -Force; (Get-FileHash "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py").Hash
+  Copy-Item -LiteralPath "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py.bak-20261211-171815" -Destination "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py" -Force; (Get-FileHash "D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\qc.py").Hash
+[PASS] patch_03 --apply on fixture copies - rc=0, 3 verified backup(s)
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\render.py
+recorded original sha256: 3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c
+current sha256:           c3fdc4fe3bc11340b8d3808362e3574e70c953621bc2ebf4fa8956aaafcfa60e  (CHANGED - apply would be refused)
+existing backups: render.py.bak-20261211-171815 (never overwritten)
+edit: new layout_check() after review_snapshots() | starts at line 50 | enclosing: review_snapshots
+--- render.py (current)
++++ render.py (patched)
+@@ -77,4 +77,30 @@
+ 
+ 
++TEXT_CLIP_CODES = {"canvas_overflow", "text_box_overflow", "container_overflow", "escaped_container"}
++
++
++def layout_check(m: Manifest) -> dict:
++    """Hyperframes layout inspection at three points in every scene. Visible text outside the canvas or its
++    box is a clipping defect; decorative shapes and cover-cropped media (no text) are ignored."""
++    tl = read_json(m.dir / "audio" / "timeline.json")
++    times = set()
++    for s in tl["scenes"]:
++        for t in (s["start"] + 1.5, s["start"] + s["duration"] * 0.55, s["start"] + s["duration"] - 0.4):
++            times.add(round(min(max(t, 0.1), tl["total"] - 0.1), 2))
++    at = ",".join(f"{t:.2f}" for t in sorted(times))
++    p = run([str(HF_BIN), "check", ".", "--json", "--at", at, "--no-contrast", "--no-craft"],
++            cwd=m.dir / "hf", check=False, timeout=1800)
++    try:
++        js = json.loads(p.stdout[p.stdout.index("{"):p.stdout.rindex("}") + 1])
++    except ValueError:
++        raise PipelineError(f"hyperframes check produced no JSON ({p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
++    clipped = [{"time": f.get("time"), "code": f.get("code"), "text": f.get("text"), "rect": f.get("rect")}
++               for f in js.get("layout", {}).get("findings", [])
++               if f.get("code") in TEXT_CLIP_CODES and str(f.get("text") or "").strip()]
++    rep = {"samples": len(times), "clipped_text": clipped}
++    (m.dir / "reports" / "layout_check.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
++    return rep
++
++
+ def render(m: Manifest, quality: str = "delivery") -> Path:
+     cfg = load_config()
+
+
+=== D:\AI_WORKSPACE\Temp\claude\s\013144424062\scratchpad\p1_fixture\orchestrator\__main__.py
+recorded original sha256: 7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1
+current sha256:           134a2e86341b9233a3e933441162bfe3fc4d0735cbe80ec7e65e1d33d8918b8c  (CHANGED - apply would be refused)
+existing backups: __main__.py.bak-20261211-171815 (never overwritten)
+ABORTED before modifying anything: __main__.py: original text for _compose(): fail on clipped text not found exactly once (already applied, or the file changed)
+[PASS] patch_03 second --apply refused (already patched) 
+[PASS] baseline (unpatched) burns every attempt on a usage limit - rc=1, claude runs=3
+[PASS] patched: usage limit stops after 1 attempt with exit 5 - rc=5, claude runs=1
+[PASS] patched: ordinary failure still retries 3 times (word 'limit' in normal output ignored) - rc=1, claude runs=3
+[PASS] patched: success path unchanged (exit 0 after 1 attempt) - rc=0, claude runs=1
+[PASS] pattern matches all 3 real baseline usage-limit logs - matched 3/3
+[PASS] approved Feynman storyboard still passes (no false positives) 
+[PASS] original s05 invented percentages flagged - 4 number errors: storyboard: s05 shows the number 90 ('Practice testing 90%') but no research claim or spoken line in this scene supports it | storyboard: s05 shows the number 60 ('Self explanation 60%') but no research claim or spoken line in this scene supports it | storyboard: s05 shows the number 25 ('Highlighting 25%') but no research claim or spoken line in this scene supports it | storyboard: s05 shows the 
+[PASS] unsupported card value 73 flagged 
+[PASS] unsupported subtitle number 3 flagged 
+[PASS] research-backed number 2013 accepted 
+[PASS] small count spoken in the scene VO accepted ('4 Steps' with 'four simple steps') - set()
+[PASS] stat_reveal value is checked 
+[PASS] clean composition: no clipped text - 42 samples, 22s
+[PASS] clipped label 'Choose One Concept' detected - [('text_box_overflow', -27.6), ('canvas_overflow', -27.6)], 23s
+[PASS] layout_check.json written 
+[PASS] compose stage fails on clipped text 
+[PASS] compose stage passes clean composition 
+[PASS] live production files unchanged 
+
+26/26 passed

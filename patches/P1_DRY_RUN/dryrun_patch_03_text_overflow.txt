@@ -1,0 +1,103 @@
+
+=== D:\AUTO_YOUTUBE_SYSTEM\orchestrator\render.py
+recorded original sha256: 3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c
+current sha256:           3af04ff127a8559e1132ea79384c9ba143a332a6438a7ca154c1bb522daa192c  (MATCH)
+existing backups: render.py.bak-20261211-163810 (never overwritten)
+edit: new layout_check() after review_snapshots() | starts at line 50 | enclosing: review_snapshots
+--- render.py (current)
++++ render.py (patched)
+@@ -51,4 +51,30 @@
+ 
+ 
++TEXT_CLIP_CODES = {"canvas_overflow", "text_box_overflow", "container_overflow", "escaped_container"}
++
++
++def layout_check(m: Manifest) -> dict:
++    """Hyperframes layout inspection at three points in every scene. Visible text outside the canvas or its
++    box is a clipping defect; decorative shapes and cover-cropped media (no text) are ignored."""
++    tl = read_json(m.dir / "audio" / "timeline.json")
++    times = set()
++    for s in tl["scenes"]:
++        for t in (s["start"] + 1.5, s["start"] + s["duration"] * 0.55, s["start"] + s["duration"] - 0.4):
++            times.add(round(min(max(t, 0.1), tl["total"] - 0.1), 2))
++    at = ",".join(f"{t:.2f}" for t in sorted(times))
++    p = run([str(HF_BIN), "check", ".", "--json", "--at", at, "--no-contrast", "--no-craft"],
++            cwd=m.dir / "hf", check=False, timeout=1800)
++    try:
++        js = json.loads(p.stdout[p.stdout.index("{"):p.stdout.rindex("}") + 1])
++    except ValueError:
++        raise PipelineError(f"hyperframes check produced no JSON ({p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
++    clipped = [{"time": f.get("time"), "code": f.get("code"), "text": f.get("text"), "rect": f.get("rect")}
++               for f in js.get("layout", {}).get("findings", [])
++               if f.get("code") in TEXT_CLIP_CODES and str(f.get("text") or "").strip()]
++    rep = {"samples": len(times), "clipped_text": clipped}
++    (m.dir / "reports" / "layout_check.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
++    return rep
++
++
+ def render(m: Manifest, quality: str = "delivery") -> Path:
+     cfg = load_config()
+
+
+=== D:\AUTO_YOUTUBE_SYSTEM\orchestrator\__main__.py
+recorded original sha256: 7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1
+current sha256:           7deb1cb1616827479c0240f7c109765236a7c640b6ec894a8b0d779bafb814b1  (MATCH)
+existing backups: none (never overwritten)
+edit: _compose(): fail on clipped text | starts at line 209 | enclosing: _compose
+--- __main__.py (current)
++++ __main__.py (patched)
+@@ -207,7 +207,12 @@
+ def _compose(m):
+     from .composer import compose
+-    from .render import lint
++    from .render import layout_check, lint
+     compose(m)
+-    return lint(m)
++    js = lint(m)
++    lay = layout_check(m)
++    if lay["clipped_text"]:
++        raise PipelineError("text leaves the frame or its box (see reports/layout_check.json):\n  " + "\n  ".join(
++            f"{c['time']}s {c['code']}: '{c['text']}'" for c in lay["clipped_text"][:15]))
++    return js
+ 
+ 
+
+
+=== D:\AUTO_YOUTUBE_SYSTEM\orchestrator\qc.py
+recorded original sha256: e8d4a78b76f2ea7e5ffbfa98958adf34c496d39945ce8e01235df2d99267c925
+current sha256:           e8d4a78b76f2ea7e5ffbfa98958adf34c496d39945ce8e01235df2d99267c925  (MATCH)
+existing backups: none (never overwritten)
+edit: imports | starts at line 10 | enclosing: (module level)
+edit: run_qc(): new check no_clipped_text | starts at line 119 | enclosing: run_qc
+--- qc.py (current)
++++ qc.py (patched)
+@@ -8,5 +8,7 @@
+ from PIL import Image
+ 
+-from .core import Manifest, load_config, now_iso, read_json, run, sha256, video_cfg, write_json, ffprobe_json
++from .core import (Manifest, PipelineError, load_config, now_iso, read_json, run, sha256, video_cfg, write_json,
++                   ffprobe_json)
++from .render import layout_check
+ from .validate import validate_metadata, validate_research, validate_script, validate_storyboard
+ 
+@@ -117,4 +119,13 @@
+         _ck(checks, "thumbnail_1280x720_under_2mb", False, "missing")
+ 
++    # --- text clipping: layout inspection of the composition that was rendered
++    try:
++        lay = layout_check(m)
++        bad = lay["clipped_text"]
++        _ck(checks, "no_clipped_text", not bad,
++            "; ".join(f"{c['time']}s '{c['text']}'" for c in bad[:8]) or f"{lay['samples']} samples")
++    except PipelineError as ex:
++        _ck(checks, "no_clipped_text", False, f"layout check failed: {str(ex)[:300]}")
++
+     # --- frames for visual review
+     fdir = d / "reports" / "qc_frames"
+
+Rollback (PowerShell), then confirm each hash equals the recorded original:
+  Copy-Item -LiteralPath "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\render.py.bak-<timestamp>" -Destination "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\render.py" -Force; (Get-FileHash "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\render.py").Hash
+  Copy-Item -LiteralPath "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\__main__.py.bak-<timestamp>" -Destination "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\__main__.py" -Force; (Get-FileHash "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\__main__.py").Hash
+  Copy-Item -LiteralPath "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\qc.py.bak-<timestamp>" -Destination "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\qc.py" -Force; (Get-FileHash "D:\AUTO_YOUTUBE_SYSTEM\orchestrator\qc.py").Hash
+
+DRY RUN OK: all edits validated in memory; nothing was modified.
